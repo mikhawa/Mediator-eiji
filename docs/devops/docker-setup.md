@@ -151,4 +151,4 @@ Depuis Git Bash, ne pas écrire `--cd /home/...` : le chemin Linux est converti 
 
 ## 10. Préproduction
 
-La préproduction n'utilise pas ce fichier. `compose.preprod.yaml` (images de production de `docker/Dockerfile.prod`, code copié dans l'image, secrets obligatoires, réseau fixe `172.30.0.0/24`, profils `deploy` et `mailpit`) est décrit dans [vps-preprod.md](vps-preprod.md). Les images sont construites par la CI : [github-actions.md](github-actions.md).
+La préproduction n'utilise pas ce fichier. `compose.preprod.yaml` (images de production de `docker/Dockerfile.prod`, code copié dans l'image, secrets obligatoires, réseau externe `dokploy-network` de Traefik, profil `mailpit`) est déployé sur un serveur Dokploy et décrit dans [vps-preprod.md](vps-preprod.md). Les images sont construites par la CI : [github-actions.md](github-actions.md).
