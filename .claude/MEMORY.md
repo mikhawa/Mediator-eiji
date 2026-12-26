@@ -108,5 +108,7 @@ Mémoire partagée et versionnée : décisions, préférences, points ouverts. �
 - Git sur le poste (2026-12-10) : l'utilisateur lance ses commandes `git` dans le **terminal Ubuntu (WSL)**, pas dans PowerShell (`chmod`, `git switch` y échouaient) ; lui donner des blocs à copier-coller un par un avec le résultat attendu. Claude peut préparer l'index (`git add`, `chmod`) et faire `git switch`/`git pull --ff-only` quand l'utilisateur bloque, mais ne fait **jamais** commit, création de branche ni push. Fichiers Windows `…Zone.Identifier` : le « : » devient U+F03A sous WSL, d'où la règle `*Zone.Identifier` dans `.gitignore` (l'ancienne `*:Zone.Identifier` ne suffisait pas).
 - Options du modèle validées (ADR 0001, 2026-12-03) : Q1 enum `InstrumentFamily` (pas d'entité `Category`) ; Q2 adresse `ShippingAddress` embarquée dans `Order` ; Q3 URL `/produit/{uuid}/{slug}` (slug décoratif, 301) ; Q4 référence `CMD-AAAAMMJJ-XXXXXX` ; Q5 Vich `delete_on_update`/`delete_on_remove` à false ; Q6 prix TTC sans TVA ventilée ; Q7 compte obligatoire pour commander.
 
+- Étape 16, préproduction (2026-12-26, choix de l'utilisateur) : serveur géré par **Dokploy** ; déploiement **uniquement depuis le fork `mikhawa/Mediator-eiji`**, branche `main`, workflow lancé à la main ; **pas de `deploy.sh`** ni de script équivalent ; le clic de l'utilisateur sur « Run workflow » **vaut accord pour publier les images sur GHCR** (le déploiement garde son approbation séparée, environnement `preprod`). Claude ne lance jamais ce workflow lui-même.
+
 ## Points ouverts
 
