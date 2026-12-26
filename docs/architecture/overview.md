@@ -143,7 +143,7 @@ Le graphe complet et la configuration figurent dans [database-schema.md § 5](da
 - **Limites de taille des requêtes** : nginx, 1 Mo pour toutes les locations, sauf `^~ /admin` (16 Mo, uploads du back-office). PHP : `post_max_size` 16M ; `upload_max_filesize` 8M en dev, 3M en préproduction et en production (`docker/php/php.ini`, `php.prod.ini`).
 - **Paiement factice** : activé par `FAKE_PAYMENT_ENABLED=1` en développement et en préproduction (décision du 2026-12-10) ; l'image de production force `0`.
 
-En préproduction, `TRUSTED_PROXIES`, `TRUSTED_HOSTS`, les secrets et `CONTACT_RECIPIENT` (variables obligatoires de `compose.preprod.yaml`), les en-têtes nginx et l'authentification HTTP basique (imposée par nginx) sont en place ; la checklist d'ouverture et les limites connues sont dans [vps-preprod.md](../devops/vps-preprod.md). Restent ouverts : la CSP en mode rapport seulement (les templates ne contiennent plus de `confirm()` inline : la confirmation des transitions admin passe par le contrôleur Stimulus `confirm`, § 7).
+En préproduction, `TRUSTED_PROXIES`, `TRUSTED_HOSTS`, les secrets et `CONTACT_RECIPIENT` (variables obligatoires de `compose.preprod.yaml`) et les en-têtes nginx sont en place ; le site est public, sans authentification HTTP basique ; la checklist d'ouverture et les limites connues sont dans [vps-preprod.md](../devops/vps-preprod.md). Restent ouverts : la CSP en mode rapport seulement (les templates ne contiennent plus de `confirm()` inline : la confirmation des transitions admin passe par le contrôleur Stimulus `confirm`, § 7).
 
 ## 6. Stack et versions (vérifiées)
 
