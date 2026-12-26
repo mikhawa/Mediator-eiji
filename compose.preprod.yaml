@@ -55,6 +55,22 @@ services:
     image: ${NGINX_IMAGE:-mediator-nginx:${IMAGE_TAG:-preprod}}
     # Seul service relié à Traefik. Dans Dokploy : ajouter le domaine sur le service « nginx », port 80.
     networks: [default, dokploy-network]
+    # Authentification basique imposée ICI (et non par Traefik) : aucun réglage oublié dans Dokploy ni conteneur
+    # voisin de dokploy-network n'ouvre le site. Seul /healthz reste sans mot de passe.
+    environment:
+      BASIC_AUTH: ${BASIC_AUTH:?BASIC_AUTH manquant, voir .env.preprod.dist}
+    # Écrit le fichier de mots de passe dans le tmpfs /run, puis démarre nginx comme le ferait l'image.
+    entrypoint: ["sh", "-euc"]
+    command:
+      - |
+        case "$$BASIC_AUTH" in
+          ?*:"{SSHA}"?*) ;;
+          *) echo "BASIC_AUTH mal formee : attendu utilisateur:{SSHA}... (voir .env.preprod.dist)" >&2; exit 1 ;;
+        esac
+        printf '%s\n' "$$BASIC_AUTH" > /run/htpasswd
+        chgrp nginx /run/htpasswd
+        chmod 640 /run/htpasswd
+        exec /docker-entrypoint.sh nginx -g 'daemon off;'
     volumes:
       # Volumes partagés avec php, en lecture seule côté nginx
       - uploads:/var/www/html/public/uploads/products:ro
@@ -134,26 +150,41 @@ services:
     logging: *logging
     restart: unless-stopped
 
-  # Sauvegarde de la base avant chaque migration : service ponctuel, exécuté à chaque `up`. Fichiers compressés
-  # dans le volume « backups » (les BACKUP_KEEP plus récents). Un échec bloque les migrations et le déploiement.
+  # Sauvegarde de la base avant chaque migration : service ponctuel, exécuté à chaque `up`. Un échec bloque les
+  # migrations et le déploiement. Fichiers compressés dans le dossier BACKUP_DIR du SERVEUR (pas un volume Docker :
+  # « down --volumes » ne l'efface pas ; Docker le crée s'il manque).
+  # Rotation : une sauvegarde de moins de 30 jours n'est jamais supprimée ; au-delà, seules les BACKUP_KEEP plus
+  # récentes sont gardées. Si le dossier dépasse BACKUP_MAX_MB, le déploiement est refusé (purge manuelle).
   backup:
     image: mariadb:11.4.14@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
     environment:
       MYSQL_PWD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD manquant}
       DB_NAME: ${DB_NAME:-app}
       BACKUP_KEEP: ${BACKUP_KEEP:-7}
+      BACKUP_MAX_MB: ${BACKUP_MAX_MB:-2048}
     entrypoint: ["bash", "-euo", "pipefail", "-c"]
     command:
       - |
         umask 077
+        chmod 700 /backups
+        # Restes d'une sauvegarde interrompue
+        rm -f /backups/db-*.sql.gz.tmp
+        used=$$(du -sm /backups | cut -f1)
+        if (( used >= BACKUP_MAX_MB )); then
+          echo "Sauvegarde refusee : $$used Mo dans le dossier des sauvegardes (BACKUP_MAX_MB=$$BACKUP_MAX_MB). Liberer de la place." >&2
+          exit 1
+        fi
         f=/backups/db-$$(date +%Y%m%d-%H%M%S).sql.gz
+        trap 'rm -f "$$f.tmp"' EXIT
         mariadb-dump -h database -uroot --single-transaction --routines --triggers "$$DB_NAME" | gzip > "$$f.tmp"
         gzip -dc "$$f.tmp" | tail -n 1 | grep -q 'Dump completed'
         mv "$$f.tmp" "$$f"
         echo "Sauvegarde : $$f ($$(stat -c %s "$$f") octets)"
-        ls -1t /backups/db-*.sql.gz | tail -n +$$((BACKUP_KEEP + 1)) | xargs -r rm -f --
+        ls -1t /backups/db-*.sql.gz | tail -n +$$((BACKUP_KEEP + 1)) | while read -r old; do
+          find "$$old" -mtime +30 -delete
+        done
     volumes:
-      - backups:/backups
+      - ${BACKUP_DIR:-/var/backups/mediator-preprod}:/backups
     read_only: true
     tmpfs:
       - /tmp
@@ -251,6 +282,13 @@ services:
     mem_limit: ${DB_MEM_LIMIT:-1g}
     cpus: ${DB_CPUS:-1.0}
     pids_limit: 500
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/mysqld
+    cap_drop: [ALL]
+    # Point d'entrée en root : il reprend les droits du volume puis passe à l'utilisateur mysql.
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
     security_opt:
       - no-new-privileges:true
     logging: *logging
@@ -263,6 +301,10 @@ services:
   mailer:
     profiles: ["mailpit"]
     image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
     mem_limit: ${MAILPIT_MEM_LIMIT:-256m}
     pids_limit: 100
     ports:
@@ -287,8 +329,6 @@ networks:
 
 volumes:
   database_data:
-  # Sauvegardes prises avant chaque migration (à copier aussi hors du serveur)
-  backups:
   # Images produits (VichUploader) : persistantes, à sauvegarder avec la base
   uploads:
   # Sessions PHP et état applicatif (limiteurs) : conservés d'un déploiement à l'autre

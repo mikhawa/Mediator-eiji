@@ -11,7 +11,7 @@
 #   DOKPLOY_API_KEY      clé d'API Dokploy (Settings > Profile > API keys)
 #   DOKPLOY_URL          adresse de Dokploy, en https://, sans « / » final
 #   DOKPLOY_COMPOSE_ID   identifiant du service « Docker Compose » dans Dokploy
-#   PREPROD_URL          (facultatif) adresse publique du site, vérifiée après le déploiement
+#   PREPROD_URL          adresse publique du site en https:// (vérifiée après le déploiement : 401 attendu)
 # Les secrets de l'APPLICATION restent dans l'onglet « Environment » de Dokploy : ce workflow ne les lit ni ne les
 # modifie (l'appel compose.update ne transmet que le fichier compose et son type de source).
 name: Déploiement préprod
@@ -39,10 +39,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Refuser une autre branche que main et une version mal formée
+      - name: Refuser une autre branche que main, une exécution périmée ou une version mal formée
         env:
           REF: ${{ github.ref }}
           IMAGE_SHA: ${{ inputs.image_sha }}
+          HEAD_SHA: ${{ github.sha }}
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           if [ "$REF" != 'refs/heads/main' ]; then
             echo "::error::Déploiement autorisé depuis main uniquement (référence reçue : $REF)."
@@ -52,6 +54,14 @@ jobs:
             echo '::error::image_sha doit être un SHA complet (40 caractères hexadécimaux).'
             exit 1
           fi
+          # Relancer une ancienne exécution ne doit pas redéployer une ancienne version sans le demander.
+          if [ -z "$IMAGE_SHA" ]; then
+            tip=$(git ls-remote "$REPOSITORY_URL" refs/heads/main | cut -f1)
+            if [ "$tip" != "$HEAD_SHA" ]; then
+              echo '::error::main a avancé depuis cette exécution : lancer un nouveau déploiement (ou préciser image_sha).'
+              exit 1
+            fi
+          fi
 
   # Mêmes contrôles que sur chaque push. Pour un retour à une version, les images ont déjà passé ces contrôles.
   tests:
@@ -60,6 +70,7 @@ jobs:
     if: inputs.image_sha == ''
     uses: ./.github/workflows/ci.yaml
 
+  # Aucun cache partagé : un cache Actions empoisonné ne doit pas pouvoir entrer dans les images publiées.
   publish:
     name: Construire et publier les images
     needs: tests
@@ -113,8 +124,6 @@ jobs:
             org.opencontainers.image.title=Mediator PHP-FPM
           provenance: mode=max
           sbom: true
-          cache-from: type=gha,scope=php
-          cache-to: type=gha,scope=php,mode=max
 
       - name: Image nginx
         id: nginx
@@ -131,8 +140,6 @@ jobs:
             org.opencontainers.image.title=Mediator nginx
           provenance: mode=max
           sbom: true
-          cache-from: type=gha,scope=nginx
-          cache-to: type=gha,scope=nginx,mode=max
 
   # Références par digest, soit des images qui viennent d'être publiées, soit d'une version antérieure.
   images:
@@ -211,20 +218,24 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Bloquant : vulnérabilité CRITICAL pour laquelle un correctif existe.
-      - name: Image PHP
+      # Vulnérabilité CRITICAL avec correctif : bloquante, sauf pour un retour à une version (avertissement).
+      - name: Analyser les deux images
         env:
-          IMAGE: ${{ needs.images.outputs.php }}
+          PHP_IMAGE: ${{ needs.images.outputs.php }}
+          NGINX_IMAGE: ${{ needs.images.outputs.nginx }}
+          IMAGE_SHA: ${{ inputs.image_sha }}
         run: |
-          docker run --rm -v "$HOME/.docker:/auth:ro" -e DOCKER_CONFIG=/auth "$GRYPE_IMAGE" \
-            "registry:$IMAGE" --platform linux/amd64 --only-fixed --fail-on critical
-
-      - name: Image nginx
-        env:
-          IMAGE: ${{ needs.images.outputs.nginx }}
-        run: |
-          docker run --rm -v "$HOME/.docker:/auth:ro" -e DOCKER_CONFIG=/auth "$GRYPE_IMAGE" \
-            "registry:$IMAGE" --platform linux/amd64 --only-fixed --fail-on critical
+          failed=0
+          for image in "$PHP_IMAGE" "$NGINX_IMAGE"; do
+            docker run --rm -v "$HOME/.docker:/auth:ro" -e DOCKER_CONFIG=/auth "$GRYPE_IMAGE" \
+              "registry:$image" --platform linux/amd64 --only-fixed --fail-on critical || failed=1
+          done
+          [ "$failed" = 0 ] && exit 0
+          if [ -n "$IMAGE_SHA" ]; then
+            echo '::warning::Retour à une version malgré une analyse en échec (vulnérabilités ci-dessus).'
+            exit 0
+          fi
+          exit 1
 
   deploy:
     name: Déployer sur Dokploy
@@ -233,7 +244,11 @@ jobs:
       !cancelled() && github.repository == 'mikhawa/Mediator-eiji' && github.ref == 'refs/heads/main'
       && needs.images.result == 'success' && needs.scan.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Attente du déploiement (15 min) + contrôle public (3 min) + retour arrière (10 min) + marge.
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: read
     # Approbation manuelle : à configurer dans Settings > Environments > preprod > Required reviewers.
     environment: preprod
     env:
@@ -247,7 +262,7 @@ jobs:
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
         run: |
           missing=0
-          for name in DOKPLOY_URL DOKPLOY_COMPOSE_ID DOKPLOY_API_KEY; do
+          for name in DOKPLOY_URL DOKPLOY_COMPOSE_ID DOKPLOY_API_KEY PREPROD_URL; do
             if [ -z "${!name}" ]; then
               echo "::error::$name manquant dans l'environnement « preprod » de GitHub."
               missing=1
@@ -258,13 +273,13 @@ jobs:
           for url in "$DOKPLOY_URL" "$PREPROD_URL"; do
             host=${url#*://}
             host=${host%%/*}
-            if [ -n "$host" ]; then
-              echo "::add-mask::$host"
-              echo "::add-mask::${host%%:*}"
-            fi
+            echo "::add-mask::$host"
+            echo "::add-mask::${host%%:*}"
           done
           [[ "$DOKPLOY_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] \
             || { echo '::error::DOKPLOY_URL doit être de la forme https://hote[:port], sans chemin.'; exit 1; }
+          [[ "$PREPROD_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]] \
+            || { echo '::error::PREPROD_URL doit être de la forme https://hote[:port].'; exit 1; }
           [[ "$DOKPLOY_COMPOSE_ID" =~ ^[A-Za-z0-9_-]+$ ]] \
             || { echo '::error::DOKPLOY_COMPOSE_ID mal formé.'; exit 1; }
           # La clé est passée à curl par fichier : elle n'apparaît dans aucune ligne de commande.
@@ -276,41 +291,68 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # Le fichier compose est celui de la version déployée ; seules les lignes « image: » de l'application changent.
-      - name: Préparer le fichier compose (images par digest)
+      - name: Connexion à GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # À nouveau ici : « Re-run failed jobs » ne rejoue pas les contrôles préalables, et l'approbation peut tarder.
+      - name: Refuser une version devenue périmée
+        if: inputs.image_sha == ''
         env:
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          tip=$(git ls-remote "$REPOSITORY_URL" refs/heads/main | cut -f1)
+          if [ "$tip" != "$RELEASE" ]; then
+            echo '::error::main a avancé depuis cette exécution : lancer un nouveau déploiement.'
+            exit 1
+          fi
+
+      # Cible du retour arrière : le dernier déploiement RÉUSSI dans Dokploy, pas le dernier envoyé.
+      - name: Repérer le dernier déploiement réussi
+        run: |
+          set -euo pipefail
+          previous=$(curl --fail --silent --show-error --max-time 60 -H @"$RUNNER_TEMP/dokploy-header" \
+            "$DOKPLOY_URL/api/deployment.allByCompose?composeId=$DOKPLOY_COMPOSE_ID" \
+            | jq -r '[.[] | select(.status == "done") | .title
+                      | capture("^(release|rollback) (?<sha>[0-9a-f]{40})")][0].sha // ""' 2>/dev/null)
+          echo "PREVIOUS_RELEASE=$previous" >> "$GITHUB_ENV"
+          echo "Dernière version déployée avec succès : ${previous:-aucune (premier déploiement)}"
+
+      # Fichier compose de chaque version (celle à déployer et celle du retour arrière), images par digest.
+      - name: Préparer les fichiers compose
+        env:
+          REPOSITORY: ${{ github.repository }}
           PHP_IMAGE: ${{ needs.images.outputs.php }}
           NGINX_IMAGE: ${{ needs.images.outputs.nginx }}
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/compose.yaml"
-          {
-            echo "# release: $RELEASE"
-            git show "$RELEASE:compose.preprod.yaml" \
-              | sed -e "s|^\( *image:\) \${PHP_IMAGE:-.*|\1 $PHP_IMAGE|" \
-                    -e "s|^\( *image:\) \${NGINX_IMAGE:-.*|\1 $NGINX_IMAGE|"
-          } > "$out"
-          if grep -qE '^ *image: .*\$\{(PHP|NGINX)_IMAGE' "$out" \
-             || ! grep -qF "image: $PHP_IMAGE" "$out" || ! grep -qF "image: $NGINX_IMAGE" "$out"; then
-            echo '::error::Images non fixées dans compose.preprod.yaml.'
-            exit 1
+          base="ghcr.io/${REPOSITORY,,}"
+          render() { # version, image php, image nginx, fichier de sortie
+            {
+              echo "# release: $1"
+              git show "$1:compose.preprod.yaml" \
+                | sed -e "s|^\( *image:\) \${PHP_IMAGE:-.*|\1 $2|" -e "s|^\( *image:\) \${NGINX_IMAGE:-.*|\1 $3|"
+            } > "$4"
+            if grep -qE '^ *image: .*\$\{(PHP|NGINX)_IMAGE' "$4" \
+               || ! grep -qF "image: $2" "$4" || ! grep -qF "image: $3" "$4"; then
+              echo '::error::Images non fixées dans compose.preprod.yaml.'
+              return 1
+            fi
+          }
+          render "$RELEASE" "$PHP_IMAGE" "$NGINX_IMAGE" "$RUNNER_TEMP/compose.yaml"
+          if [ -n "$PREVIOUS_RELEASE" ]; then
+            digest() { docker buildx imagetools inspect "$base-$1:$PREVIOUS_RELEASE" --format '{{.Manifest.Digest}}'; }
+            php=$(digest php)
+            nginx=$(digest nginx)
+            render "$PREVIOUS_RELEASE" "$base-php@$php" "$base-nginx@$nginx" "$RUNNER_TEMP/previous.yaml"
           fi
           # Validation de la syntaxe avec des valeurs factices
           APP_SECRET=x DB_PASSWORD=x DB_ROOT_PASSWORD=x MAILER_DSN=null://null CONTACT_RECIPIENT=x@example.test \
-          DEFAULT_URI=https://example.test TRUSTED_HOSTS=x TRUSTED_PROXIES=127.0.0.1 \
-            docker compose -f "$out" config --quiet
-
-      # La réponse de compose.one contient les variables d'environnement : elle n'est jamais affichée.
-      - name: Mémoriser le fichier compose en place
-        run: |
-          set -euo pipefail
-          umask 077
-          curl --fail --silent --show-error --max-time 60 -H @"$RUNNER_TEMP/dokploy-header" \
-            "$DOKPLOY_URL/api/compose.one?composeId=$DOKPLOY_COMPOSE_ID" \
-            | jq -r '.composeFile // ""' 2>/dev/null > "$RUNNER_TEMP/previous.yaml"
-          previous=$(sed -n '1s/^# release: \([0-9a-f]\{40\}\)$/\1/p' "$RUNNER_TEMP/previous.yaml")
-          echo "PREVIOUS_RELEASE=$previous" >> "$GITHUB_ENV"
-          echo "Version en place : ${previous:-aucune (premier déploiement)}"
+          DEFAULT_URI=https://example.test TRUSTED_HOSTS=x TRUSTED_PROXIES=127.0.0.1 BASIC_AUTH=x \
+            docker compose -f "$RUNNER_TEMP/compose.yaml" config --quiet
 
       - name: Envoyer le fichier compose à Dokploy
         id: send
@@ -332,7 +374,8 @@ jobs:
           jq -n --arg id "$DOKPLOY_COMPOSE_ID" --arg title "$TITLE" '{composeId: $id, title: $title}' \
             | curl --fail --silent --show-error --max-time 60 -o /dev/null -H @"$RUNNER_TEMP/dokploy-header" \
                 -H 'Content-Type: application/json' --data-binary @- "$DOKPLOY_URL/api/compose.deploy"
-          for _ in $(seq 1 90); do
+          deadline=$((SECONDS + 900))
+          while [ "$SECONDS" -lt "$deadline" ]; do
             sleep 10
             status=$(curl --silent --max-time 30 -H @"$RUNNER_TEMP/dokploy-header" \
               "$DOKPLOY_URL/api/deployment.allByCompose?composeId=$DOKPLOY_COMPOSE_ID" \
@@ -341,39 +384,46 @@ jobs:
             case "$status" in
               done) exit 0 ;;
               error | cancelled)
-                echo '::error::Déploiement en échec : voir le journal dans Dokploy (onglet Deployments).'
+                echo '::error::Déploiement en échec : voir le journal dans Dokploy (onglet Deployments). « no matching manifest » ou « exec format error » : serveur non amd64 (seule architecture publiée).'
                 exit 1 ;;
             esac
           done
           echo '::error::Pas de résultat après 15 minutes : vérifier dans Dokploy.'
           exit 1
 
-      # 401 accepté : site protégé par une authentification basique au niveau de Traefik.
-      - name: Vérifier l'adresse publique
-        if: env.PREPROD_URL != ''
+      # Sans identifiants, seul 401 est acceptable : un 200 signifierait que le site est ouvert à tous.
+      # La santé de PHP et de la base est déjà garantie par les healthchecks (déploiement « done »).
+      - name: Vérifier que le site répond et reste protégé
         run: |
-          for _ in $(seq 1 12); do
-            code=$(curl --silent --output /dev/null --max-time 15 --write-out '%{http_code}' "${PREPROD_URL%/}/healthz") || code=000
+          deadline=$((SECONDS + 180))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            code=$(curl --silent --output /dev/null --max-time 15 --write-out '%{http_code}' "${PREPROD_URL%/}/") || code=000
             echo "HTTP $code"
-            case "$code" in 200 | 401) exit 0 ;; esac
+            case "$code" in
+              401) exit 0 ;;
+              200)
+                echo '::error::LE SITE EST OUVERT SANS MOT DE PASSE (HTTP 200). Sans retour arrière réussi, arrêter le service dans Dokploy.'
+                exit 1 ;;
+            esac
             sleep 10
           done
-          echo '::error::Le site ne répond pas à son adresse publique.'
+          echo '::error::Le site ne répond pas 401 à son adresse publique.'
           exit 1
 
       - name: Retour à la version précédente
         if: (failure() || cancelled()) && steps.send.outcome != 'skipped'
         env:
-          TITLE: "rollback (run ${{ github.run_id }}-${{ github.run_attempt }})"
+          RUN: "(run ${{ github.run_id }}-${{ github.run_attempt }})"
         run: |
           set -euo pipefail
+          TITLE="rollback ${PREVIOUS_RELEASE:-} $RUN"
           if [ -z "${PREVIOUS_RELEASE:-}" ]; then
-            echo '::error::Aucune version précédente connue (premier déploiement) : pas de retour arrière possible.'
+            echo '::error::Aucun déploiement réussi connu (premier déploiement) : pas de retour arrière possible.'
             exit 1
           fi
           # La base n'est JAMAIS restaurée automatiquement.
           if ! git diff --quiet "$PREVIOUS_RELEASE" "$RELEASE" -- migrations; then
-            echo "::warning::Les migrations diffèrent entre $PREVIOUS_RELEASE et $RELEASE : le schéma a peut-être été modifié. Vérifier le journal du service « migrate » ; une sauvegarde prise avant migration est dans le volume « backups »."
+            echo "::warning::Les migrations diffèrent entre $PREVIOUS_RELEASE et $RELEASE : le schéma a peut-être été modifié. Vérifier le journal du service « migrate » ; une sauvegarde prise avant migration est dans BACKUP_DIR sur le serveur."
           fi
           jq -n --arg id "$DOKPLOY_COMPOSE_ID" --rawfile file "$RUNNER_TEMP/previous.yaml" \
             '{composeId: $id, composeFile: $file}' \
@@ -382,7 +432,8 @@ jobs:
           jq -n --arg id "$DOKPLOY_COMPOSE_ID" --arg title "$TITLE" '{composeId: $id, title: $title}' \
             | curl --fail --silent --show-error --max-time 60 -o /dev/null -H @"$RUNNER_TEMP/dokploy-header" \
                 -H 'Content-Type: application/json' --data-binary @- "$DOKPLOY_URL/api/compose.deploy"
-          for _ in $(seq 1 60); do
+          deadline=$((SECONDS + 600))
+          while [ "$SECONDS" -lt "$deadline" ]; do
             sleep 10
             status=$(curl --silent --max-time 30 -H @"$RUNNER_TEMP/dokploy-header" \
               "$DOKPLOY_URL/api/deployment.allByCompose?composeId=$DOKPLOY_COMPOSE_ID" \
