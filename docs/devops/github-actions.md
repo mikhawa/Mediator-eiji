@@ -57,7 +57,7 @@ Aucun push ne déclenche le déploiement. Hors du dépôt `mikhawa/Mediator-eiji
 
 **Le déploiement** lit quatre secrets, stockés dans l'**environnement** GitHub `preprod` (et non au niveau du dépôt) : `DOKPLOY_URL`, `DOKPLOY_API_KEY`, `DOKPLOY_COMPOSE_ID`, `PREPROD_URL`. Le job `deploy` est le seul à déclarer `environment: preprod`. Procédure complète : [vps-preprod.md](vps-preprod.md) (§ 2).
 
-Les secrets de l'application (`APP_SECRET`, mots de passe, `BASIC_AUTH`…) ne passent jamais par GitHub : ils sont saisis dans Dokploy.
+Les secrets de l'application (`APP_SECRET`, mots de passe…) ne passent jamais par GitHub : ils sont saisis dans Dokploy.
 
 ## 4. Job `tests` de `ci.yaml` : lints, migrations, PHPUnit
 
@@ -148,7 +148,7 @@ Déclenchement manuel (« Run workflow », branche `main`). **Lancer le workflow
 | `publish` | construit et pousse `…-php:<sha>` et `…-nginx:<sha>` sur GHCR (`docker/Dockerfile.prod`, cibles `php` et `nginx`), avec provenance et SBOM. **Aucun cache partagé** : un cache altéré ne doit pas entrer dans les images. |
 | `images` | résout les **digests** des deux images (publiées, ou du `image_sha` demandé, qui doit être un ancêtre de `main`) |
 | `scan` | Grype sur les deux images (amd64, `--only-fixed --fail-on critical`) : une CRITICAL **avec correctif** bloque ; avertissement seulement pour un retour à une version |
-| `deploy` | environnement `preprod` (approbation manuelle) ; vérifie les quatre secrets ; revérifie que `main` n'a pas avancé ; repère le dernier déploiement réussi dans Dokploy ; prépare les fichiers compose (version courante et précédente, images par digest) ; valide la syntaxe avec des valeurs factices ; envoie à Dokploy (`compose.update`, `compose.deploy`) ; attend le résultat (15 minutes) ; vérifie que `PREPROD_URL` répond **401** (un 200 déclenche le retour arrière) ; retour arrière automatique en cas d'échec |
+| `deploy` | environnement `preprod` (approbation manuelle) ; vérifie les quatre secrets ; revérifie que `main` n'a pas avancé ; repère le dernier déploiement réussi dans Dokploy ; prépare les fichiers compose (version courante et précédente, images par digest) ; valide la syntaxe avec des valeurs factices ; envoie à Dokploy (`compose.update`, `compose.deploy`) ; attend le résultat (15 minutes) ; vérifie que `PREPROD_URL` répond **200** (toute autre réponse pendant 3 minutes déclenche le retour arrière) ; retour arrière automatique en cas d'échec |
 
 Le fichier compose déployé est `compose.preprod.yaml` du commit de `main`, dont les lignes `image:` sont remplacées par les digests. Les secrets de l'application ne transitent pas par ce workflow.
 

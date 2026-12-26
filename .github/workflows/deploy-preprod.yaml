@@ -11,7 +11,7 @@
 #   DOKPLOY_API_KEY      clé d'API Dokploy (Settings > Profile > API keys)
 #   DOKPLOY_URL          adresse de Dokploy, en https://, sans « / » final
 #   DOKPLOY_COMPOSE_ID   identifiant du service « Docker Compose » dans Dokploy
-#   PREPROD_URL          adresse publique du site en https:// (vérifiée après le déploiement : 401 attendu)
+#   PREPROD_URL          adresse publique du site en https:// (vérifiée après le déploiement : 200 attendu)
 # Les secrets de l'APPLICATION restent dans l'onglet « Environment » de Dokploy : ce workflow ne les lit ni ne les
 # modifie (l'appel compose.update ne transmet que le fichier compose et son type de source).
 name: Déploiement préprod
@@ -351,7 +351,7 @@ jobs:
           fi
           # Validation de la syntaxe avec des valeurs factices
           APP_SECRET=x DB_PASSWORD=x DB_ROOT_PASSWORD=x MAILER_DSN=null://null CONTACT_RECIPIENT=x@example.test \
-          DEFAULT_URI=https://example.test TRUSTED_HOSTS=x TRUSTED_PROXIES=127.0.0.1 BASIC_AUTH=x \
+          DEFAULT_URI=https://example.test TRUSTED_HOSTS=x TRUSTED_PROXIES=127.0.0.1 \
             docker compose -f "$RUNNER_TEMP/compose.yaml" config --quiet
 
       - name: Envoyer le fichier compose à Dokploy
@@ -391,23 +391,20 @@ jobs:
           echo '::error::Pas de résultat après 15 minutes : vérifier dans Dokploy.'
           exit 1
 
-      # Sans identifiants, seul 401 est acceptable : un 200 signifierait que le site est ouvert à tous.
+      # Le site est public (aucun mot de passe devant le site) : l'accueil doit répondre 200.
       # La santé de PHP et de la base est déjà garantie par les healthchecks (déploiement « done »).
-      - name: Vérifier que le site répond et reste protégé
+      - name: Vérifier que le site répond publiquement
         run: |
           deadline=$((SECONDS + 180))
           while [ "$SECONDS" -lt "$deadline" ]; do
             code=$(curl --silent --output /dev/null --max-time 15 --write-out '%{http_code}' "${PREPROD_URL%/}/") || code=000
             echo "HTTP $code"
             case "$code" in
-              401) exit 0 ;;
-              200)
-                echo '::error::LE SITE EST OUVERT SANS MOT DE PASSE (HTTP 200). Sans retour arrière réussi, arrêter le service dans Dokploy.'
-                exit 1 ;;
+              200) exit 0 ;;
             esac
             sleep 10
           done
-          echo '::error::Le site ne répond pas 401 à son adresse publique.'
+          echo '::error::Le site ne répond pas 200 à son adresse publique (401 : version antérieure au 2026-12-26 ou mot de passe ajouté dans Traefik).'
           exit 1
 
       - name: Retour à la version précédente

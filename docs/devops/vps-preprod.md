@@ -5,7 +5,7 @@
 
 **Mise en ligne : uniquement avec l'accord explicite de l'utilisateur.** Le paiement factice (`FAKE_PAYMENT_ENABLED=1`, fixé par `compose.preprod.yaml`) est réservé à la préproduction : ne jamais le reprendre en production.
 
-Architecture : Traefik (géré par Dokploy) termine le HTTPS et transmet à `nginx` (port 80) par le réseau `dokploy-network`. `nginx` impose une authentification basique et transmet à `php` (PHP-FPM). Le workflow GitHub « Déploiement préprod » publie les images sur GHCR puis demande à Dokploy de déployer le fichier `compose.preprod.yaml`. Il n'y a ni VPS géré à la main, ni `git pull`, ni script `deploy.sh`.
+Architecture : Traefik (géré par Dokploy) termine le HTTPS et transmet à `nginx` (port 80) par le réseau `dokploy-network`. `nginx` transmet à `php` (PHP-FPM). **Le site est public** : aucun mot de passe devant le site (décision du 2026-12-26) ; seuls `/compte`, `/commande` et `/admin` demandent la connexion de l'application. Le workflow GitHub « Déploiement préprod » publie les images sur GHCR puis demande à Dokploy de déployer le fichier `compose.preprod.yaml`. Il n'y a ni VPS géré à la main, ni `git pull`, ni script `deploy.sh`.
 
 ---
 
@@ -22,7 +22,7 @@ L'ordre compte : l'environnement GitHub `preprod` doit exister avant ses secrets
 7. **Lancer** : Actions > « Déploiement préprod » > Run workflow, branche `main`. Ce clic vaut accord de publication des images sur GHCR. Le déploiement attend ensuite l'approbation de l'environnement `preprod` (§ 4).
 8. **Paquets GHCR** : à la première publication, les paquets `…-php` et `…-nginx` sont privés et Dokploy ne peut pas les télécharger. **Pendant l'attente de l'approbation**, les rendre publics ou enregistrer GHCR dans Dokploy (§ 5).
 9. **Approuver** le déploiement.
-10. **Vérifier** (§ 4.3) : sans mot de passe, 401 ; avec le mot de passe, le catalogue s'affiche (vide : aucune donnée de démo).
+10. **Vérifier** (§ 4.3) : le site répond 200 sans mot de passe et le catalogue s'affiche (vide : aucune donnée de démo).
 11. **Premier administrateur** (§ 9), puis tester le formulaire de contact et les emails (§ 8).
 12. **Checklist** avant toute ouverture (§ 13).
 
@@ -51,7 +51,7 @@ Tous en **secret** (les journaux d'un dépôt public sont lisibles par tous) :
 | `DOKPLOY_COMPOSE_ID` | identifiant du service Compose (§ 1, étape 3) |
 | `PREPROD_URL` | adresse publique du site, `https://…` (vérifiée après le déploiement) |
 
-Les secrets **de l'application** (`APP_SECRET`, mots de passe, `BASIC_AUTH`…) ne vont **pas** dans GitHub : ils restent dans l'onglet Environment de Dokploy. Le workflow ne les lit ni ne les modifie.
+Les secrets **de l'application** (`APP_SECRET`, mots de passe…) ne vont **pas** dans GitHub : ils restent dans l'onglet Environment de Dokploy. Le workflow ne les lit ni ne les modifie.
 
 ### 2.3 Lancer le workflow
 
@@ -82,7 +82,9 @@ Le workflow n'est déclenché par aucun push. Le dépôt amont (hors `mikhawa/Me
 
 Le workflow remplace les lignes `image:` par les digests GHCR avant chaque envoi : le contenu du fichier dans Dokploy n'a pas besoin d'être retouché.
 
-**Pas d'authentification basique dans Traefik** : elle est imposée par `nginx` (`BASIC_AUTH`), pour qu'aucun réglage oublié dans Dokploy n'ouvre le site.
+**Pas d'authentification basique dans Traefik** : le site est public, et le contrôle final du workflow attend 200.
+
+**`BASIC_AUTH`** n'est plus utilisée. Si elle est déjà saisie dans Dokploy, elle est sans effet ; la garder seulement pour pouvoir revenir à une version antérieure au 2026-12-26, qui l'exige.
 
 **Ne jamais utiliser « Fresh volumes »** : cela réinitialise les volumes (base de données, images produits, sessions).
 
@@ -104,7 +106,6 @@ Générer chaque secret avec `openssl rand -hex 32` (hexadécimal : sans risque 
 | `DEFAULT_URI` | `https://preprod.exemple.org`, sans « / » final (liens des emails) |
 | `TRUSTED_HOSTS` | expression régulière des noms d'hôte, points échappés : `^preprod\.exemple\.org$` |
 | `TRUSTED_PROXIES` | sous-réseau de `dokploy-network` (voir ci-dessous). Jamais `REMOTE_ADDR`. Valeur fausse : le site ne reconnaît ni HTTPS ni l'IP du client. |
-| `BASIC_AUTH` | `utilisateur:{SSHA}…` (voir ci-dessous) |
 | `MAILER_DSN` | `smtp://mailer:1025` (Mailpit, défaut) ou un SMTP réel (§ 8) |
 | `CONTACT_RECIPIENT` | adresse qui reçoit les messages du formulaire de contact |
 
@@ -129,14 +130,6 @@ docker network inspect dokploy-network --format '{{range .IPAM.Config}}{{.Subnet
 
 Le résultat (un seul sous-réseau attendu, par exemple `10.0.1.0/24`) va tel quel dans `TRUSTED_PROXIES`.
 
-**`BASIC_AUTH`** : générer la ligne avec la commande de `.env.preprod.dist` (le mot de passe n'apparaît pas dans l'historique de la commande) :
-
-```bash
-read -rsp 'Mot de passe : ' P; echo; S=$(openssl rand -hex 8); echo "testeur:{SSHA}$( { printf '%s' "$P$S" | openssl sha1 -binary; printf '%s' "$S"; } | base64 )"; unset P S
-```
-
-Remplacer `testeur` par l'identifiant voulu. Le format `{SSHA}` (sans `$`, que Compose interpréterait) : vérifié localement avec l'image `nginx:alpine` (nginx 1.29.8), mot de passe bon accepté et mauvais refusé. La version de production (1.30.9) n'a pas été testée. Le conteneur `nginx` refuse de démarrer si le format n'est pas `utilisateur:{SSHA}…`.
-
 ---
 
 ## 4. Déploiement
@@ -151,7 +144,7 @@ Enchaînement du workflow `deploy-preprod.yaml` :
 6. **Approbation** de l'environnement `preprod` (§ 2.1).
 7. **Envoi** du fichier compose à Dokploy (`compose.update`), puis déploiement (`compose.deploy`).
 8. **Attente** du résultat (15 minutes au plus). « done » signifie : `docker compose up` a réussi, c'est-à-dire sauvegarde et migrations terminées, PHP en bonne santé (la page du catalogue interroge la base) et nginx démarré.
-9. **Contrôle public** : `PREPROD_URL` doit répondre **401**. Un **200 déclenche le retour arrière** et le message « LE SITE EST OUVERT SANS MOT DE PASSE ».
+9. **Contrôle public** : `PREPROD_URL` doit répondre **200**. Toute autre réponse pendant 3 minutes déclenche le retour arrière.
 
 Un déploiement recrée en pratique les conteneurs `php` et `nginx` (nouvelles images) : **le site peut être coupé pendant le déploiement** (aucune mise à jour sans interruption).
 
@@ -161,21 +154,21 @@ Un déploiement recrée en pratique les conteneurs `php` et `nginx` (nouvelles i
 
 ### 4.2 Retour à une version
 
-Relancer le workflow avec `image_sha` = SHA complet d'un commit de `main` **déjà publié** (les images doivent exister dans GHCR). Ce chemin saute la CI, ne republie rien, et l'analyse Grype n'est qu'un avertissement.
+Relancer le workflow avec `image_sha` = SHA complet d'un commit de `main` **déjà publié** (les images doivent exister dans GHCR). Une version antérieure au 2026-12-26 exige encore `BASIC_AUTH` et répond 401 : le contrôle public échouera. Ce chemin saute la CI, ne republie rien, et l'analyse Grype n'est qu'un avertissement.
 
 ### 4.3 Vérification du contrôle public
 
 ```bash
-curl -sI https://preprod.exemple.org/            # attendu : 401 et en-têtes de sécurité
-curl -s  https://preprod.exemple.org/healthz     # attendu : ok (sans mot de passe, comme /robots.txt)
-curl -s -u 'utilisateur:mot-de-passe' -o /dev/null -w '%{http_code}\n' https://preprod.exemple.org/instruments   # attendu : 200
+curl -sI https://preprod.exemple.org/            # attendu : 200 et en-têtes de sécurité
+curl -s  https://preprod.exemple.org/healthz     # attendu : ok
+curl -s -o /dev/null -w '%{http_code}\n' https://preprod.exemple.org/instruments   # attendu : 200
 ```
 
 Vérifier aussi que l'IP vue par Symfony est celle du navigateur et non celle de Traefik : une erreur `Jeton CSRF invalide` au formulaire de connexion indique presque toujours un `TRUSTED_PROXIES` faux (§ 11).
 
 ### 4.4 Retour arrière automatique
 
-Déclenché si le déploiement échoue, si le contrôle public échoue, ou si le site répond 200. La cible est le **dernier déploiement réussi dans Dokploy** (pas le dernier envoyé). Le fichier compose de cette version est renvoyé et redéployé.
+Déclenché si le déploiement échoue ou si le contrôle public échoue. La cible est le **dernier déploiement réussi dans Dokploy** (pas le dernier envoyé). Le fichier compose de cette version est renvoyé et redéployé.
 
 - **Premier déploiement** : aucune cible connue, donc pas de retour automatique. Corriger et relancer.
 - **Base de données : jamais restaurée automatiquement.** Si `migrations/` diffère entre les deux versions, le workflow l'annonce : vérifier le journal du service `migrate` et la sauvegarde (§ 6).
@@ -295,7 +288,7 @@ Aucun compte `@example.test` (démo) ne doit exister en préproduction : ne jama
 ```bash
 cp .env.preprod.dist .env.preprod.local      # fichier ignoré par git ; droits 600
 # Renseigner : DEFAULT_URI=http://localhost:8080, TRUSTED_HOSTS=^localhost$,
-# TRUSTED_PROXIES (sous-réseau du réseau Compose local), BASIC_AUTH, secrets, CONTACT_RECIPIENT
+# TRUSTED_PROXIES (sous-réseau du réseau Compose local), secrets, CONTACT_RECIPIENT
 docker compose -f compose.preprod.yaml -f compose.preprod.build.yaml --env-file .env.preprod.local up -d --build
 ```
 
@@ -318,9 +311,8 @@ Limites de l'essai : HTTP et non HTTPS, sans Traefik ; `HTTP_PORT` (défaut 8080
 | Image introuvable, `manifest unknown`, `pull access denied` | paquets GHCR privés, ou image pas encore publiée | Rendre les paquets publics ou enregistrer GHCR dans Dokploy (§ 5) ; vérifier que la publication a réussi. |
 | `exec format error`, `no matching manifest` | serveur non amd64 | Seule l'architecture linux/amd64 est publiée (§ 5). |
 | `Jeton CSRF invalide` à la connexion ou au paiement | `TRUSTED_PROXIES` faux : Symfony ne reconnaît pas Traefik comme proxy, donc ni HTTPS ni la bonne IP | Relire le sous-réseau (§ 3.3) et le comparer à `dokploy-network`. |
-| 401 avec le bon mot de passe | `BASIC_AUTH` mal généré ou mal recopié | Régénérer la ligne (§ 3.3). |
+| Le site demande un mot de passe (401) | version antérieure au 2026-12-26, ou authentification ajoutée dans Traefik | Déployer la dernière version de `main` ; retirer l'authentification dans Dokploy. |
 | 502 Bad Gateway de Traefik | `nginx` pas sur `dokploy-network`, ou domaine pointant sur un autre port que 80 | Vérifier le domaine (service `nginx`, port 80). |
-| Le site répond 200 sans mot de passe | incident grave | Arrêter le service dans Dokploy, puis investiguer. Le workflow tente déjà le retour arrière. |
 | Le déploiement affiche `Sauvegarde refusee` | `BACKUP_MAX_MB` atteint | Libérer de la place dans `BACKUP_DIR` (après copie hors serveur). |
 | `php` reste « unhealthy » | Symfony ne démarre pas, base injoignable, ou schéma non migré | Lire les journaux des services `php` et `migrate`. |
 | Pas de résultat après 15 minutes | déploiement bloqué côté Dokploy | Consulter l'onglet Deployments de Dokploy. |
@@ -332,9 +324,10 @@ Limites de l'essai : HTTP et non HTTPS, sans Traefik ; `HTTP_PORT` (défaut 8080
 - **Coupure à chaque déploiement** : conteneurs recréés, pas de mise à jour sans interruption.
 - **Sauvegardes sur le même serveur** : aucune protection contre la perte du serveur tant que la copie hors serveur n'est pas en place.
 - **Restauration non testée** (§ 6.3).
-- **Conteneurs voisins sur `dokploy-network`** : ils peuvent joindre `nginx` directement, sans passer par Traefik. Le mot de passe de `nginx` les protège, mais ils sont dans le sous-réseau de confiance : ils peuvent forger `X-Forwarded-*` et fausser l'IP vue par les limiteurs.
+- **Conteneurs voisins sur `dokploy-network`** : ils peuvent joindre `nginx` directement, sans passer par Traefik. Ils sont dans le sous-réseau de confiance : ils peuvent forger `X-Forwarded-*` et fausser l'IP vue par les limiteurs.
 - **Jamais testé sur un vrai Dokploy** : ordre des réglages, option « Create env file », transmission de `COMPOSE_PROFILES`, endpoints de l'API utilisés par le workflow, nom des conteneurs.
-- **Paiement factice actif** : quiconque franchit l'authentification basique peut « payer » sans rien débiter.
+- **Paiement factice actif** : tout visiteur qui crée un compte peut « payer » sans rien débiter.
+- **Site public** : inscription et formulaire de contact ouverts à tous (limiteurs : 5 par heure et par IP) ; pas de limiteur sur le passage de commande. L'indexation reste refusée (`robots.txt`, `X-Robots-Tag: noindex`).
 - **CSP en mode rapport seulement** (`docker/nginx/security-headers.conf`).
 - **Adresses email dans les journaux** SMTP et dans le transport « failed ».
 - **Système de fichiers** : `read_only` sur `php`, `nginx`, `worker`, `migrate` et `database` (écritures limitées à des `tmpfs` et aux volumes `uploads`, `media`, `sessions`, `share`, `database_data`). Le code de l'image est en lecture seule pour `www-data`.
@@ -347,7 +340,7 @@ Limites de l'essai : HTTP et non HTTPS, sans Traefik ; `HTTP_PORT` (défaut 8080
 À faire dans l'ordre. **Aucune ouverture sans l'accord explicite de l'utilisateur.**
 
 - [ ] Environnement `preprod` configuré (§ 2.1) et approbation testée sur un lancement.
-- [ ] Premier déploiement réussi (`done`), contrôle public 401 (§ 4.3).
+- [ ] Premier déploiement réussi (`done`), contrôle public 200 (§ 4.3).
 - [ ] Paquets GHCR accessibles à Dokploy (§ 5).
 - [ ] Domaine HTTPS actif sur le service `nginx`, port 80.
 - [ ] `TRUSTED_PROXIES` = sous-réseau de `dokploy-network` ; une connexion depuis le navigateur réussit (pas de `Jeton CSRF invalide`) ; le cookie de session porte `Secure`.

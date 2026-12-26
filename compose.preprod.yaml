@@ -55,22 +55,7 @@ services:
     image: ${NGINX_IMAGE:-mediator-nginx:${IMAGE_TAG:-preprod}}
     # Seul service relié à Traefik. Dans Dokploy : ajouter le domaine sur le service « nginx », port 80.
     networks: [default, dokploy-network]
-    # Authentification basique imposée ICI (et non par Traefik) : aucun réglage oublié dans Dokploy ni conteneur
-    # voisin de dokploy-network n'ouvre le site. Seul /healthz reste sans mot de passe.
-    environment:
-      BASIC_AUTH: ${BASIC_AUTH:?BASIC_AUTH manquant, voir .env.preprod.dist}
-    # Écrit le fichier de mots de passe dans le tmpfs /run, puis démarre nginx comme le ferait l'image.
-    entrypoint: ["sh", "-euc"]
-    command:
-      - |
-        case "$$BASIC_AUTH" in
-          ?*:"{SSHA}"?*) ;;
-          *) echo "BASIC_AUTH mal formee : attendu utilisateur:{SSHA}... (voir .env.preprod.dist)" >&2; exit 1 ;;
-        esac
-        printf '%s\n' "$$BASIC_AUTH" > /run/htpasswd
-        chgrp nginx /run/htpasswd
-        chmod 640 /run/htpasswd
-        exec /docker-entrypoint.sh nginx -g 'daemon off;'
+    # Site public : pas de mot de passe devant le site (décision du 2026-12-26).
     volumes:
       # Volumes partagés avec php, en lecture seule côté nginx
       - uploads:/var/www/html/public/uploads/products:ro
