@@ -60,7 +60,7 @@ Le CSS est compilé par Tailwind CSS v3 (binaire autonome téléchargé par `doc
 - [Décisions d'architecture (ADR)](docs/architecture/decisions/) : [0001](docs/architecture/decisions/0001-modele-de-donnees.md), [0002](docs/architecture/decisions/0002-marque-et-sous-type.md), [0003](docs/architecture/decisions/0003-commande-et-workflow-order-process.md), [0004](docs/architecture/decisions/0004-design-mediator-et-fiche-produit-enrichie.md) (design et fiche produit enrichie).
 - [Stack Docker de développement](docs/devops/docker-setup.md) : services, ports, premier lancement, commandes utiles.
 - [CI GitHub Actions](docs/devops/github-actions.md) : tests, lints, compilation Tailwind, migrations et construction des images de préproduction.
-- [Préproduction sur VPS](docs/devops/vps-preprod.md) : mise en service générique, variables, déploiement, sauvegardes, checklist d'ouverture.
+- [Préproduction sur serveur Dokploy](docs/devops/vps-preprod.md) : premier déploiement, variables, déploiement et retour arrière, sauvegardes, checklist d'ouverture.
 
 ## Démarrage en développement
 
@@ -94,4 +94,4 @@ Tests : `docker compose exec php php bin/phpunit` (une seule suite à la fois : 
 
 ## Préproduction
 
-La préproduction est décrite dans `docs/devops/vps-preprod.md` ; elle n'est mise en ligne qu'avec la permission explicite de l'utilisateur, et il n'existe pas encore de serveur.
+La préproduction est déployée sur un serveur Dokploy, uniquement par le workflow manuel « Déploiement préprod » (depuis `main`), décrit dans `docs/devops/vps-preprod.md`. Elle n'est mise en ligne qu'avec la permission explicite de l'utilisateur.

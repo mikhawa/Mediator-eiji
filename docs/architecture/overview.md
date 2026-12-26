@@ -143,7 +143,7 @@ Le graphe complet et la configuration figurent dans [database-schema.md § 5](da
 - **Limites de taille des requêtes** : nginx, 1 Mo pour toutes les locations, sauf `^~ /admin` (16 Mo, uploads du back-office). PHP : `post_max_size` 16M ; `upload_max_filesize` 8M en dev, 3M en préproduction et en production (`docker/php/php.ini`, `php.prod.ini`).
 - **Paiement factice** : activé par `FAKE_PAYMENT_ENABLED=1` en développement et en préproduction (décision du 2026-12-10) ; l'image de production force `0`.
 
-En préproduction, `TRUSTED_PROXIES`, `TRUSTED_HOSTS`, les secrets et `CONTACT_RECIPIENT` (variables obligatoires de `compose.preprod.yaml`), les en-têtes nginx et l'authentification HTTP basique du reverse proxy sont en place ; la checklist d'ouverture et les limites connues sont dans [vps-preprod.md](../devops/vps-preprod.md). Restent ouverts : la CSP en mode rapport seulement (les templates ne contiennent plus de `confirm()` inline : la confirmation des transitions admin passe par le contrôleur Stimulus `confirm`, § 7).
+En préproduction, `TRUSTED_PROXIES`, `TRUSTED_HOSTS`, les secrets et `CONTACT_RECIPIENT` (variables obligatoires de `compose.preprod.yaml`), les en-têtes nginx et l'authentification HTTP basique (imposée par nginx) sont en place ; la checklist d'ouverture et les limites connues sont dans [vps-preprod.md](../devops/vps-preprod.md). Restent ouverts : la CSP en mode rapport seulement (les templates ne contiennent plus de `confirm()` inline : la confirmation des transitions admin passe par le contrôleur Stimulus `confirm`, § 7).
 
 ## 6. Stack et versions (vérifiées)
 
@@ -182,7 +182,7 @@ En préproduction, `TRUSTED_PROXIES`, `TRUSTED_HOSTS`, les secrets et `CONTACT_R
 - **Traduction** : anglais, néerlandais et espagnol prévus ; les libellés d'interface sont en français. Les textes de produit (nom, description, résumé, points forts, caractéristiques) restent monolingues (ADR 0004).
 - **Turbo Drive** : désactivé (§ 7).
 - **Recette navigateur** : Stimulus et les composants Live ont été introduits à l'étape 14 ; les vérifications dans un vrai navigateur (menus, filtre, galerie, dialogues, panier, checkout, contact, console CSP) restent à faire.
-- **Préproduction réelle** (la CI, elle, est en place) : workflow `.github/workflows/ci.yaml` (tests et construction des images) et stack `compose.preprod.yaml` (images de `docker/Dockerfile.prod`, reverse proxy TLS de l'hôte). Voir [github-actions.md](../devops/github-actions.md) et [vps-preprod.md](../devops/vps-preprod.md).
+- **Préproduction réelle** (la CI, elle, est en place) : workflow `.github/workflows/ci.yaml` (tests et construction des images) et stack `compose.preprod.yaml` (images de `docker/Dockerfile.prod`, déployées par Dokploy derrière Traefik). Voir [github-actions.md](../devops/github-actions.md) et [vps-preprod.md](../devops/vps-preprod.md).
 - **Annulation** : la transition `cancel` n'existe que depuis `pending_payment` (pas depuis `cart`, contrairement à une première esquisse du schéma).
 
 ## 9. Documentation liée
@@ -191,4 +191,4 @@ En préproduction, `TRUSTED_PROXIES`, `TRUSTED_HOSTS`, les secrets et `CONTACT_R
 - [ADR](decisions/) : [0001 modèle de données](decisions/0001-modele-de-donnees.md), [0002 marque et sous-type](decisions/0002-marque-et-sous-type.md), [0003 commande et workflow](decisions/0003-commande-et-workflow-order-process.md), [0004 design et fiche produit enrichie](decisions/0004-design-mediator-et-fiche-produit-enrichie.md) (acceptée).
 - [Docker de dev](../devops/docker-setup.md) : services, ports, premier lancement, commandes utiles.
 - [CI GitHub Actions](../devops/github-actions.md) : déclencheurs, jobs, compilation Tailwind, épinglage des actions, reproduction en local.
-- [Préproduction sur VPS](../devops/vps-preprod.md) : architecture, variables, déploiement, sauvegarde, checklist d'ouverture.
+- [Préproduction sur serveur Dokploy](../devops/vps-preprod.md) : premier déploiement, variables, déploiement et retour arrière, sauvegardes, checklist d'ouverture.
