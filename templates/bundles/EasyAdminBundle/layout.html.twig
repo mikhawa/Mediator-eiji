@@ -1,0 +1,7 @@
+{# Surcharge du gabarit d'EasyAdmin : ajoute seulement Matomo dans le <head> de toutes les pages du back-office. #}
+{% extends '@!EasyAdmin/layout.html.twig' %}
+
+{% block configured_head_contents %}
+    {{ parent() }}
+    {{ include('_partials/matomo.html.twig') }}
+{% endblock %}

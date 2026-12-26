@@ -9,6 +9,13 @@ twig:
         # La mention « démo » est désormais la clé de traduction `site.demo_notice` (ADR 0005 D14) : `'site.demo_notice'|trans`.
         # Forfait de livraison en centimes (même source que le calcul de la commande).
         shipping_flat_fee_in_cents: '%app.shipping_flat_fee_in_cents%'
+        # Mesure d'audience Matomo : en production seulement (voir when@prod).
+        matomo_enabled: false
+
+when@prod:
+    twig:
+        globals:
+            matomo_enabled: true
 
 when@test:
     twig:

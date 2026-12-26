@@ -17,6 +17,7 @@
         {% endblock %}
         {% block stylesheets %}{% endblock %}
 
+        {{ include('_partials/matomo.html.twig') }}
         {% block javascripts %}
             {% block importmap %}{{ importmap('app') }}{% endblock %}
         {% endblock %}

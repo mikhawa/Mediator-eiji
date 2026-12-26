@@ -1,0 +1,4 @@
+{# Mesure d'audience Matomo : `matomo_enabled` (config/packages/twig.yaml) n'est vrai qu'en production, pour ne pas compter le développement ni les tests. #}
+{% if matomo_enabled %}
+    <script src="{{ asset('matomo.js') }}" defer></script>
+{% endif %}
