@@ -8,6 +8,9 @@ name: CI
 on:
   push:
   pull_request:
+  # Appelé par deploy-preprod.yaml : aucun déploiement si ces contrôles échouent. Dans ce cas github.workflow est
+  # le nom de l'appelant : le groupe de concurrence ci-dessous reste distinct de celui des push et de l'appelant.
+  workflow_call:
 
 # Droits minimaux du jeton GITHUB_TOKEN : lecture du dépôt seulement.
 permissions:
